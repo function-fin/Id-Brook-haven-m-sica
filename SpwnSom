@@ -1,9 +1,67 @@
 local Players, UIS, ReplicatedStorage, HttpService = game:GetService("Players"), game:GetService("UserInputService"), game:GetService("ReplicatedStorage"), game:GetService("HttpService")
 local lp, FILE_NAME = Players.LocalPlayer, "SpawnCub_Playlist_V22.json"
 
--- Limpeza de instâncias antigas
-local oldGui = lp.PlayerGui:FindFirstChild("SpawnCubGui_V22") or lp.PlayerGui:FindFirstChild("SpawnCubGui_V21")
-if oldGui then oldGui:Destroy() end
+local function safeFire(remote, ...)
+    if remote and remote:IsA("RemoteEvent") then
+        pcall(function(...)
+            remote:FireServer(...)
+        end, ...)
+    end
+end
+
+-- Sincronização de Áudio FE (Sequência na ordem capturada)
+local function syncAllAudio(audioId)
+    local RE = ReplicatedStorage:FindFirstChild("RE") or ReplicatedStorage:WaitForChild("RE", 5)
+    if not RE then return end
+
+    local idStr = tostring(audioId or "")
+    local isStopping = (idStr == "" or idStr == "0")
+
+    local horse = RE:FindFirstChild("1Hors1eRemot1e")
+    safeFire(horse, "HorseMusicStop", "")
+
+    local car = RE:FindFirstChild("1Player1sCa1r")
+    if car then
+        safeFire(car, "CarMusicStop", "")
+        safeFire(car, "MusicStop", "")
+        if not isStopping then
+            safeFire(car, "MusicText", idStr, 4, true)
+            safeFire(car, "PickingCarMusicText", idStr)
+            safeFire(car, "PickingCarMusicText", idStr, 4, true)
+        end
+    end
+
+    local house = RE:FindFirstChild("1Player1sHous1e")
+    if house then
+        safeFire(house, "PickingHouseMusicStop", "")
+        if not isStopping then
+            safeFire(house, "PickHouseMusicText", idStr)
+            safeFire(house, "PickHouseMusicText", idStr, 4, true)
+        end
+    end
+
+    local props = RE:FindFirstChild("Props")
+    if props and not isStopping then
+        safeFire(props, "PropMusicText", idStr, 4, true)
+    end
+
+    local bike = RE:FindFirstChild("1NoMoto1rVehicle1s")
+    if bike then
+        safeFire(bike, isStopping and "PickingScooterMusicStop" or "PickingScooterMusicText", isStopping and "" or idStr, 4, true)
+    end
+
+    local toolEv = RE:FindFirstChild("PlayerToolEvent")
+    if toolEv and not isStopping then
+        safeFire(toolEv, "ToolMusicText", idStr)
+    end
+end
+
+-- Limpeza de instâncias antigas e parada de áudio anterior
+pcall(function() syncAllAudio("0") end)
+for _, name in ipairs({"SpawnCubGui_V22", "SpawnCubGui_V21"}) do
+    local oldGui = lp.PlayerGui:FindFirstChild(name)
+    if oldGui then oldGui:Destroy() end
+end
 
 local function Create(className, parent, properties)
     local obj = Instance.new(className)
@@ -23,54 +81,17 @@ local function loadPlaylist()
     local success, result = pcall(function() return readfile and readfile(FILE_NAME) end)
     if success and result then
         local decodeSuccess, decodedData = pcall(function() return HttpService:JSONDecode(result) end)
-        if decodeSuccess and type(decodedData) == "table" then savedSongs = decodedData return end
+        if decodeSuccess and type(decodedData) == "table" then savedSongs = decodedData end
     end
 end
-local function savePlaylist() pcall(function() if writefile then writefile(FILE_NAME, HttpService:JSONEncode(savedSongs)) end end) end
-loadPlaylist()
-
--- Sincronização de Áudio FE
-local function syncAllAudio(audioId)
-    local RE = ReplicatedStorage:WaitForChild("RE", 5) if not RE then return end
-    local idStr, isStopping = tostring(audioId), (tostring(audioId) == "0" or tostring(audioId) == "")
-    
-    local events = {
-        ["1Player1sHous1e"] = {"PickHouseMusicText", idStr}, 
-        ["PlayerToolEvent"] = {"ToolMusicText", idStr, 4, true}, 
-        ["Props"] = {"PropMusicText", idStr, 4, true}
-    }
-
-    for name, args in pairs(events) do
-        local ev = RE:FindFirstChild(name)
-        if ev then 
-            ev:FireServer(unpack(args)) 
-            pcall(function()
-                if name == "PlayerToolEvent" then
-                    ev:FireServer("ToolMusicText", idStr)
-                elseif name == "1Player1sHous1e" then
-                    ev:FireServer(args[1], args[2], 4, true)
-                end
-            end)
+local function savePlaylist()
+    pcall(function()
+        if writefile then
+            writefile(FILE_NAME, HttpService:JSONEncode(savedSongs))
         end
-    end
-
-    local car = RE:FindFirstChild("1Player1sCa1r")
-    if car then 
-        if isStopping then 
-            car:FireServer("MusicStop", "", 4, true) 
-            car:FireServer("PickingCarMusicText", "") 
-        else 
-            car:FireServer("MusicText", idStr, 4, true) 
-            car:FireServer("PickingCarMusicText", idStr) 
-            car:FireServer("PickingCarMusicText", idStr, 4, true) 
-        end 
-    end
-    
-    local bike = RE:FindFirstChild("1NoMoto1rVehicle1s")
-    if bike then 
-        bike:FireServer(isStopping and "PickingScooterMusicStop" or "PickingScooterMusicText", isStopping and "" or idStr, 4, true) 
-    end
+    end)
 end
+loadPlaylist()
 
 -- Interfaces Principais
 local ScreenGui = Create("ScreenGui", lp.PlayerGui, {Name = "SpawnCubGui_V22", ResetOnSpawn = false})
@@ -112,29 +133,47 @@ Create("UICorner", NewIdInput, {CornerRadius = UDim.new(0, 6)}); Create("UICorne
 -- Atualização Visual Dinâmica da Playlist
 local updatePlaylistVisual
 updatePlaylistVisual = function()
-    for _, child in ipairs(SongScroll:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+    for _, child in ipairs(SongScroll:GetChildren()) do
+        if child:IsA("Frame") then child:Destroy() end
+    end
     for index, data in ipairs(savedSongs) do
+        local targetId = tostring(data.id)
         local Card = Create("Frame", SongScroll, {Size = UDim2.new(1, -6, 0, 50), BackgroundColor3 = Color_Card, BorderSizePixel = 0})
         Create("UICorner", Card, {CornerRadius = UDim.new(0, 10)})
-        local CardPlay = Create("ImageButton", Card, {Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(0, 10, 0.5, -13), BackgroundTransparency = 1, Image = (isPlaying and currentPlayingId == tostring(data.id)) and ID_PAUSE or ID_PLAY})
-        Create("TextLabel", Card, {Size = UDim2.new(0.55, 0, 0, 18), Position = UDim2.new(0, 45, 0, 16), BackgroundTransparency = 1, Text = data.name, TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left})
-        Create("TextLabel", Card, {Size = UDim2.new(0.55, 0, 0, 14), Position = UDim2.new(0, 45, 0, 3), BackgroundTransparency = 1, Text = "Id (" .. data.id .. ")", TextColor3 = Color3.fromRGB(140,140,140), Font = Enum.Font.GothamMedium, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left})
+        local CardPlay = Create("ImageButton", Card, {Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(0, 10, 0.5, -13), BackgroundTransparency = 1, Image = (isPlaying and currentPlayingId == targetId) and ID_PAUSE or ID_PLAY})
+        Create("TextLabel", Card, {Size = UDim2.new(0.55, 0, 0, 18), Position = UDim2.new(0, 45, 0, 16), BackgroundTransparency = 1, Text = tostring(data.name), TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left})
+        Create("TextLabel", Card, {Size = UDim2.new(0.55, 0, 0, 14), Position = UDim2.new(0, 45, 0, 3), BackgroundTransparency = 1, Text = "Id (" .. targetId .. ")", TextColor3 = Color3.fromRGB(140,140,140), Font = Enum.Font.GothamMedium, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left})
         Create("TextLabel", Card, {Size = UDim2.new(0.55, 0, 0, 12), Position = UDim2.new(0, 45, 0, 33), BackgroundTransparency = 1, Text = data.duration or "00:00", TextColor3 = Color3.fromRGB(100,100,100), Font = Enum.Font.GothamMedium, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left})
 
         local DelBtn = Create("ImageButton", Card, {Size = UDim2.new(0, 20, 0, 20), Position = UDim2.new(1, -30, 0.5, -10), BackgroundTransparency = 1, Image = ID_DELETE_X})
 
         CardPlay.MouseButton1Click:Connect(function()
-            local targetId = tostring(data.id)
-            isPlaying = not (isPlaying and currentPlayingId == targetId)
-            currentPlayingId = isPlaying and targetId or ""
-            PlayBtn.Image = isPlaying and ID_PAUSE or ID_PLAY
-            if isPlaying then IdInput.Text = "Id ("..targetId..")" end
-            syncAllAudio(isPlaying and targetId or "0")
+            if isPlaying and currentPlayingId == targetId then
+                isPlaying = false
+                currentPlayingId = ""
+                PlayBtn.Image = ID_PLAY
+                syncAllAudio("0")
+            else
+                isPlaying = true
+                currentPlayingId = targetId
+                PlayBtn.Image = ID_PAUSE
+                IdInput.Text = "Id (" .. targetId .. ")"
+                IdInput.TextColor3 = Color3.new(1, 1, 1)
+                syncAllAudio(targetId)
+            end
             updatePlaylistVisual()
         end)
+
         DelBtn.MouseButton1Click:Connect(function()
-            if currentPlayingId == tostring(data.id) then isPlaying, currentPlayingId, PlayBtn.Image = false, "", ID_PLAY syncAllAudio("0") end
-            table.remove(savedSongs, index) savePlaylist() updatePlaylistVisual()
+            if currentPlayingId == targetId then
+                isPlaying = false
+                currentPlayingId = ""
+                PlayBtn.Image = ID_PLAY
+                syncAllAudio("0")
+            end
+            table.remove(savedSongs, index)
+            savePlaylist()
+            updatePlaylistVisual()
         end)
     end
     SongScroll.CanvasSize = UDim2.new(0, 0, 0, ScrollLayout.AbsoluteContentSize.Y + 10)
@@ -154,20 +193,43 @@ end)
 SaveSongBtn.MouseButton1Click:Connect(function()
     local id, name = NewIdInput.Text:match("%d+"), NewNameInput.Text
     if id and name ~= "" and name ~= "Nome" and name ~= "Novo ID" then
-        table.insert(savedSongs, {id = id, name = name, duration = "00:00"}) savePlaylist() updatePlaylistVisual()
+        table.insert(savedSongs, {id = id, name = name, duration = "00:00"})
+        savePlaylist()
+        updatePlaylistVisual()
         NewIdInput.Text, NewNameInput.Text = "Novo ID", "Nome"
         NewIdInput.TextColor3, NewNameInput.TextColor3 = Color3.fromRGB(160,160,160), Color3.fromRGB(160,160,160)
     end
 end)
+
 OpenBtn.MouseButton1Click:Connect(function()
-    if tick() - lastClick < 0.3 then syncAllAudio("0") ScreenGui:Destroy() else MainFrame.Visible = not MainFrame.Visible end
+    if tick() - lastClick < 0.3 then
+        isPlaying = false
+        currentPlayingId = ""
+        syncAllAudio("0")
+        ScreenGui:Destroy()
+    else
+        MainFrame.Visible = not MainFrame.Visible
+    end
     lastClick = tick()
 end)
+
 PlayBtn.MouseButton1Click:Connect(function()
-    isPlaying = not isPlaying
-    currentPlayingId = isPlaying and (IdInput.Text:match("%d+") or "0") or ""
-    PlayBtn.Image = isPlaying and ID_PAUSE or ID_PLAY
-    syncAllAudio(isPlaying and currentPlayingId or "0")
+    if isPlaying then
+        isPlaying = false
+        currentPlayingId = ""
+        PlayBtn.Image = ID_PLAY
+        syncAllAudio("0")
+        updatePlaylistVisual()
+    else
+        local id = IdInput.Text:match("%d+")
+        if id then
+            isPlaying = true
+            currentPlayingId = id
+            PlayBtn.Image = ID_PAUSE
+            syncAllAudio(id)
+            updatePlaylistVisual()
+        end
+    end
 end)
 
 -- Placeholders Dinâmicos e Sistema de Arrasto (Drag)
@@ -179,8 +241,20 @@ setPlaceholder(IdInput, "Id (...)"); setPlaceholder(NewIdInput, "Novo ID"); setP
 
 local function makeDraggable(obj)
     local drag, start, pos
-    obj.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag, start, pos = true, i.Position, obj.Position i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then drag = false end end) end end)
-    UIS.InputChanged:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then local d = i.Position - start obj.Position = UDim2.new(pos.X.Scale, pos.X.Offset + d.X, pos.Y.Scale, pos.Y.Offset + d.Y) end end)
+    obj.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            drag, start, pos = true, i.Position, obj.Position
+            i.Changed:Connect(function()
+                if i.UserInputState == Enum.UserInputState.End then drag = false end
+            end)
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - start
+            obj.Position = UDim2.new(pos.X.Scale, pos.X.Offset + d.X, pos.Y.Scale, pos.Y.Offset + d.Y)
+        end
+    end)
 end
 makeDraggable(OpenBtn); makeDraggable(MainFrame)
 
@@ -194,9 +268,6 @@ task.spawn(function()
         Category = "SpawnCub Playlist V22",
         GuiObject = ScreenGui,
         OnDestroy = function()
-            -- [SPWN] CRÍTICO: Para o áudio antes de destruir.
-            -- Sem isso, a música continua tocando para sempre no servidor
-            -- (em caixas de som, casas, carros) sem forma de parar.
             isPlaying = false
             currentPlayingId = ""
             pcall(function() syncAllAudio("0") end)
@@ -204,11 +275,9 @@ task.spawn(function()
         end
     }
 
-    -- Garante a persistência global na memória
     _G.ScriptManagerQueue = _G.ScriptManagerQueue or {}
     _G.RegisteredScriptDatabase = _G.RegisteredScriptDatabase or {}
 
-    -- [SPWN] Lê visibilidade persistida em vez de hardcoded true
     local persistedVis = ScreenGui:GetAttribute("SPWN_ManagedVisibility")
 
     _G.RegisteredScriptDatabase[scriptId] = {
