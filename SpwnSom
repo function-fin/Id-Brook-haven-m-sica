@@ -9,55 +9,79 @@ local function safeFire(remote, ...)
     end
 end
 
--- Sincronização de Áudio FE (Sequência na ordem capturada)
-local function syncAllAudio(audioId)
+local function stopAllAudio()
     local RE = ReplicatedStorage:FindFirstChild("RE") or ReplicatedStorage:WaitForChild("RE", 5)
     if not RE then return end
 
-    local idStr = tostring(audioId or "")
-    local isStopping = (idStr == "" or idStr == "0")
-
-    local horse = RE:FindFirstChild("1Hors1eRemot1e")
-    safeFire(horse, "HorseMusicStop", "")
+    safeFire(RE:FindFirstChild("1Hors1eRemot1e"), "HorseMusicStop", "")
 
     local car = RE:FindFirstChild("1Player1sCa1r")
     if car then
         safeFire(car, "CarMusicStop", "")
         safeFire(car, "MusicStop", "")
-        if not isStopping then
-            safeFire(car, "MusicText", idStr, 4, true)
-            safeFire(car, "PickingCarMusicText", idStr)
-            safeFire(car, "PickingCarMusicText", idStr, 4, true)
-        end
+        safeFire(car, "PickingCarMusicText", "")
     end
 
     local house = RE:FindFirstChild("1Player1sHous1e")
     if house then
         safeFire(house, "PickingHouseMusicStop", "")
-        if not isStopping then
-            safeFire(house, "PickHouseMusicText", idStr)
-            safeFire(house, "PickHouseMusicText", idStr, 4, true)
-        end
-    end
-
-    local props = RE:FindFirstChild("Props")
-    if props and not isStopping then
-        safeFire(props, "PropMusicText", idStr, 4, true)
     end
 
     local bike = RE:FindFirstChild("1NoMoto1rVehicle1s")
     if bike then
-        safeFire(bike, isStopping and "PickingScooterMusicStop" or "PickingScooterMusicText", isStopping and "" or idStr, 4, true)
+        safeFire(bike, "PickingScooterMusicStop", "", 4, true)
+    end
+end
+
+-- Sincronização de Áudio FE: força parada antes de impor o novo ID
+local function syncAllAudio(audioId)
+    local RE = ReplicatedStorage:FindFirstChild("RE") or ReplicatedStorage:WaitForChild("RE", 5)
+    if not RE then return end
+
+    local cleanId = tostring(audioId or ""):match("%d+")
+    local isStopping = (not cleanId or cleanId == "" or cleanId == "0")
+
+    -- Sempre impõe parada primeiro para tentar cortar áudio anterior
+    stopAllAudio()
+
+    if isStopping then
+        return
+    end
+
+    task.wait(0.05)
+
+    local car = RE:FindFirstChild("1Player1sCa1r")
+    if car then
+        safeFire(car, "MusicText", cleanId, 4, true)
+        safeFire(car, "PickingCarMusicText", cleanId)
+        safeFire(car, "PickingCarMusicText", cleanId, 4, true)
+    end
+
+    local house = RE:FindFirstChild("1Player1sHous1e")
+    if house then
+        safeFire(house, "PickHouseMusicText", cleanId)
+        safeFire(house, "PickHouseMusicText", cleanId, 4, true)
+    end
+
+    local props = RE:FindFirstChild("Props")
+    if props then
+        safeFire(props, "PropMusicText", cleanId, 4, true)
+    end
+
+    local bike = RE:FindFirstChild("1NoMoto1rVehicle1s")
+    if bike then
+        safeFire(bike, "PickingScooterMusicText", cleanId, 4, true)
     end
 
     local toolEv = RE:FindFirstChild("PlayerToolEvent")
-    if toolEv and not isStopping then
-        safeFire(toolEv, "ToolMusicText", idStr)
+    if toolEv then
+        safeFire(toolEv, "ToolMusicText", cleanId)
+        safeFire(toolEv, "ToolMusicText", cleanId, 4, true)
     end
 end
 
 -- Limpeza de instâncias antigas e parada de áudio anterior
-pcall(function() syncAllAudio("0") end)
+pcall(stopAllAudio)
 for _, name in ipairs({"SpawnCubGui_V22", "SpawnCubGui_V21"}) do
     local oldGui = lp.PlayerGui:FindFirstChild(name)
     if oldGui then oldGui:Destroy() end
@@ -130,6 +154,12 @@ local NewNameInput = Create("TextBox", InputContainer, {Size = UDim2.new(0.49, 0
 local SaveSongBtn = Create("TextButton", InputContainer, {Size = UDim2.new(1, 0, 0, 35), Position = UDim2.new(0, 0, 0, 40), BackgroundColor3 = Color_Card, Text = "SALVAR MÚSICA NA PLAYLIST", TextColor3 = Color3.new(1,1,1), Font = Enum.Font.GothamBold, TextSize = 10})
 Create("UICorner", NewIdInput, {CornerRadius = UDim.new(0, 6)}); Create("UICorner", NewNameInput, {CornerRadius = UDim.new(0, 6)}); Create("UICorner", SaveSongBtn, {CornerRadius = UDim.new(0, 6)})
 
+local function resetPlaybackState()
+    isPlaying = false
+    currentPlayingId = ""
+    PlayBtn.Image = ID_PLAY
+end
+
 -- Atualização Visual Dinâmica da Playlist
 local updatePlaylistVisual
 updatePlaylistVisual = function()
@@ -137,7 +167,7 @@ updatePlaylistVisual = function()
         if child:IsA("Frame") then child:Destroy() end
     end
     for index, data in ipairs(savedSongs) do
-        local targetId = tostring(data.id)
+        local targetId = tostring(data.id or ""):match("%d+") or ""
         local Card = Create("Frame", SongScroll, {Size = UDim2.new(1, -6, 0, 50), BackgroundColor3 = Color_Card, BorderSizePixel = 0})
         Create("UICorner", Card, {CornerRadius = UDim.new(0, 10)})
         local CardPlay = Create("ImageButton", Card, {Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(0, 10, 0.5, -13), BackgroundTransparency = 1, Image = (isPlaying and currentPlayingId == targetId) and ID_PAUSE or ID_PLAY})
@@ -149,26 +179,25 @@ updatePlaylistVisual = function()
 
         CardPlay.MouseButton1Click:Connect(function()
             if isPlaying and currentPlayingId == targetId then
-                isPlaying = false
-                currentPlayingId = ""
-                PlayBtn.Image = ID_PLAY
+                resetPlaybackState()
                 syncAllAudio("0")
-            else
+            elseif targetId ~= "" and targetId ~= "0" then
                 isPlaying = true
                 currentPlayingId = targetId
                 PlayBtn.Image = ID_PAUSE
                 IdInput.Text = "Id (" .. targetId .. ")"
                 IdInput.TextColor3 = Color3.new(1, 1, 1)
                 syncAllAudio(targetId)
+            else
+                resetPlaybackState()
+                syncAllAudio("0")
             end
             updatePlaylistVisual()
         end)
 
         DelBtn.MouseButton1Click:Connect(function()
             if currentPlayingId == targetId then
-                isPlaying = false
-                currentPlayingId = ""
-                PlayBtn.Image = ID_PLAY
+                resetPlaybackState()
                 syncAllAudio("0")
             end
             table.remove(savedSongs, index)
@@ -203,8 +232,7 @@ end)
 
 OpenBtn.MouseButton1Click:Connect(function()
     if tick() - lastClick < 0.3 then
-        isPlaying = false
-        currentPlayingId = ""
+        resetPlaybackState()
         syncAllAudio("0")
         ScreenGui:Destroy()
     else
@@ -215,18 +243,21 @@ end)
 
 PlayBtn.MouseButton1Click:Connect(function()
     if isPlaying then
-        isPlaying = false
-        currentPlayingId = ""
-        PlayBtn.Image = ID_PLAY
+        resetPlaybackState()
         syncAllAudio("0")
         updatePlaylistVisual()
     else
         local id = IdInput.Text:match("%d+")
-        if id then
+        if id and id ~= "" and id ~= "0" then
             isPlaying = true
             currentPlayingId = id
             PlayBtn.Image = ID_PAUSE
             syncAllAudio(id)
+            updatePlaylistVisual()
+        else
+            -- ID inválido ou vazio: cancela e para qualquer música ativa
+            resetPlaybackState()
+            syncAllAudio("0")
             updatePlaylistVisual()
         end
     end
@@ -268,8 +299,7 @@ task.spawn(function()
         Category = "SpawnCub Playlist V22",
         GuiObject = ScreenGui,
         OnDestroy = function()
-            isPlaying = false
-            currentPlayingId = ""
+            resetPlaybackState()
             pcall(function() syncAllAudio("0") end)
             pcall(function() ScreenGui:Destroy() end)
         end
